@@ -33,7 +33,7 @@ def fallback_node(state: AgentState) -> dict[str, str]:
 
     if not state.get("is_on_topic", False):
         lowered = error_message.lower()
-        if "no llm api key" in lowered or "failed" in lowered or "ambiguous" in lowered:
+        if "no llm api key" in lowered or "failed:" in lowered:
             return {
                 "final_response": (
                     "I could not verify or process your request due to an upstream "
@@ -42,7 +42,7 @@ def fallback_node(state: AgentState) -> dict[str, str]:
             }
         return {
             "final_response": (
-                f"I can only help with {config.ALLOWED_DOMAIN}. "
+                f"I only help with {config.ALLOWED_DOMAIN}. "
                 "Please ask a question related to resumes, cover letters, "
                 "interviews, or career guidance."
             )

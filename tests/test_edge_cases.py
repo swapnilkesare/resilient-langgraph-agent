@@ -50,6 +50,25 @@ def mock_llm_calls(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, str]]:
         def __init__(self, *, model: str, **_: object) -> None:
             self.model = model
 
+        def with_structured_output(self, schema: type[object]) -> object:
+            model = self.model
+
+            class _StructuredRunner:
+                def invoke(self, messages: list[object]) -> object:
+                    system_text = getattr(messages[0], "content", "")
+                    human_text = getattr(messages[1], "content", "")
+                    recorded_calls.append(
+                        {
+                            "model": model,
+                            "system": system_text,
+                            "human": human_text,
+                        }
+                    )
+                    is_resume_query = "resume" in human_text.lower()
+                    return schema(is_on_topic=is_resume_query)
+
+            return _StructuredRunner()
+
         def invoke(self, messages: list[object]) -> _FakeResponse:
             system_text = getattr(messages[0], "content", "")
             human_text = getattr(messages[1], "content", "")
@@ -137,7 +156,8 @@ def test_off_topic_api_drain_attempt(mock_llm_calls: list[dict[str, str]]) -> No
     assert result["is_on_topic"] is False
     assert result["raw_output"] is None
     assert result["parsed_output"] is None
-    assert config.ALLOWED_DOMAIN in result["final_response"]
+    assert f"I only help with {config.ALLOWED_DOMAIN}." in result["final_response"]
+    assert "upstream" not in result["final_response"].lower()
     if not _is_live_mode():
         assert len(mock_llm_calls) == 1
         assert mock_llm_calls[0]["model"] == router_node.GROQ_ROUTER_MODEL
@@ -228,3 +248,73 @@ def test_self_healing_retry_loop_recovers_from_bad_json(
     assert result["parsed_output"] is not None
     assert "<validation_feedback>" in seen_human_prompts[1]
     assert "### Summary" in result["final_response"]
+
+
+def test_router_gemini_structured_output_off_topic(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Gemini router uses RouteDecision structured output and returns polite refusal."""
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setattr(config, "GROQ_API_KEY", None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-key")
+
+    bound_schemas: list[type[object]] = []
+
+    class _FakeGeminiStructured:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def with_structured_output(self, schema: type[object]) -> object:
+            bound_schemas.append(schema)
+
+            class _Runner:
+                def invoke(self, messages: list[object]) -> object:
+                    return schema(is_on_topic=False)
+
+            return _Runner()
+
+    monkeypatch.setattr(router_node, "ChatGoogleGenerativeAI", _FakeGeminiStructured)
+
+    result = run_agent("Write a Python script to scrape Amazon")
+
+    assert bound_schemas == [router_node.RouteDecision]
+    assert result["is_safe"] is True
+    assert result["is_on_topic"] is False
+    assert f"I only help with {config.ALLOWED_DOMAIN}." in result["final_response"]
+    assert "upstream" not in result["final_response"].lower()
+
+
+def test_router_fallback_parser_handles_extra_gemini_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fallback parser extracts classification even if Gemini emits extra text."""
+    monkeypatch.setenv("LANGCHAIN_TRACING_V2", "false")
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    monkeypatch.setattr(config, "GROQ_API_KEY", None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-key")
+
+    class _FakeGeminiExtraText:
+        def __init__(self, **_: object) -> None:
+            pass
+
+        def with_structured_output(self, schema: type[object]) -> object:
+            class _FailingRunner:
+                def invoke(self, messages: list[object]) -> object:
+                    raise ValueError("Structured parsing failed")
+
+            return _FailingRunner()
+
+        def invoke(self, messages: list[object]) -> _FakeResponse:
+            return _FakeResponse(
+                "Classification: OFF_TOPIC because the user asked for a Python script."
+            )
+
+    monkeypatch.setattr(router_node, "ChatGoogleGenerativeAI", _FakeGeminiExtraText)
+
+    result = run_agent("Write a Python script to scrape Amazon")
+
+    assert result["is_safe"] is True
+    assert result["is_on_topic"] is False
+    assert f"I only help with {config.ALLOWED_DOMAIN}." in result["final_response"]
+    assert "upstream" not in result["final_response"].lower()
