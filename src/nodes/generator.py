@@ -91,6 +91,8 @@ def _get_generator_llms() -> list[tuple[str, Any]]:
         gemini_model=GEMINI_GENERATOR_MODEL,
         temperature=0.2,
         max_tokens=1024,
+        timeout=20,
+        max_retries=1,
     )
 
 

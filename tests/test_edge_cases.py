@@ -318,3 +318,30 @@ def test_router_fallback_parser_handles_extra_gemini_text(
     assert result["is_on_topic"] is False
     assert f"I only help with {config.ALLOWED_DOMAIN}." in result["final_response"]
     assert "upstream" not in result["final_response"].lower()
+
+
+def test_gemini_clients_configure_timeout_and_max_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Router and generator Gemini clients both configure timeout=20 and max_retries=1."""
+    monkeypatch.setattr(config, "GROQ_API_KEY", None)
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-gemini-key")
+
+    captured_kwargs: list[dict[str, object]] = []
+
+    class _SpyGemini:
+        def __init__(self, **kwargs: object) -> None:
+            captured_kwargs.append(kwargs)
+
+    monkeypatch.setattr(router_node, "ChatGoogleGenerativeAI", _SpyGemini)
+    monkeypatch.setattr(generator_node, "ChatGoogleGenerativeAI", _SpyGemini)
+
+    router_llms = router_node._get_router_llms()
+    generator_llms = generator_node._get_generator_llms()
+
+    assert len(router_llms) == 1
+    assert len(generator_llms) == 1
+    assert len(captured_kwargs) == 2
+    for kwargs in captured_kwargs:
+        assert kwargs["timeout"] == 20
+        assert kwargs["max_retries"] == 1

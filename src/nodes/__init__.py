@@ -28,6 +28,8 @@ def build_llm_candidates(
     gemini_model: str,
     temperature: float,
     max_tokens: int,
+    timeout: int = 20,
+    max_retries: int = 1,
 ) -> list[tuple[str, Any]]:
     """Instantiate configured Groq and Gemini chat models in priority order.
 
@@ -38,6 +40,8 @@ def build_llm_candidates(
         gemini_model: Gemini model identifier.
         temperature: Sampling temperature.
         max_tokens: Maximum output tokens per invocation.
+        timeout: Request timeout in seconds passed to ``ChatGoogleGenerativeAI``.
+        max_retries: Maximum client retries passed to ``ChatGoogleGenerativeAI``.
 
     Returns:
         List of ``(provider_name, llm_instance)`` pairs for configured API keys.
@@ -66,6 +70,8 @@ def build_llm_candidates(
                     api_key=config.GEMINI_API_KEY,
                     temperature=temperature,
                     max_output_tokens=max_tokens,
+                    timeout=timeout,
+                    max_retries=max_retries,
                 ),
             )
         )

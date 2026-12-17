@@ -71,6 +71,8 @@ def _get_router_llms() -> list[tuple[str, Any]]:
         temperature=0,
         # Allow headroom for JSON schema formatting and Gemini Flash reasoning tokens.
         max_tokens=512,
+        timeout=20,
+        max_retries=1,
     )
 
 
