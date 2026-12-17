@@ -13,6 +13,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_groq import ChatGroq
 
 from src import config
+from src.nodes import build_llm_candidates, extract_message_text
 from src.state import AgentState
 
 GROQ_ROUTER_MODEL: str = "llama-3.1-8b-instant"
@@ -47,50 +48,14 @@ def _build_router_system_prompt() -> str:
 
 def _get_router_llms() -> list[tuple[str, Any]]:
     """Instantiate configured fast-tier router LLMs in priority order."""
-    candidates: list[tuple[str, Any]] = []
-
-    if config.GROQ_API_KEY:
-        candidates.append(
-            (
-                "groq",
-                ChatGroq(
-                    model=GROQ_ROUTER_MODEL,
-                    api_key=config.GROQ_API_KEY,
-                    temperature=0,
-                    max_tokens=16,
-                ),
-            )
-        )
-
-    if config.GEMINI_API_KEY:
-        candidates.append(
-            (
-                "gemini",
-                ChatGoogleGenerativeAI(
-                    model=GEMINI_ROUTER_MODEL,
-                    api_key=config.GEMINI_API_KEY,
-                    temperature=0,
-                    max_output_tokens=16,
-                ),
-            )
-        )
-
-    return candidates
-
-
-def _extract_text(content: Any) -> str:
-    """Normalize string or structured list message content into plain text."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for item in content:
-            if isinstance(item, str):
-                parts.append(item)
-            elif isinstance(item, dict) and isinstance(item.get("text"), str):
-                parts.append(item["text"])
-        return " ".join(parts)
-    return str(content)
+    return build_llm_candidates(
+        ChatGroq,
+        ChatGoogleGenerativeAI,
+        groq_model=GROQ_ROUTER_MODEL,
+        gemini_model=GEMINI_ROUTER_MODEL,
+        temperature=0,
+        max_tokens=16,
+    )
 
 
 def _parse_route_decision(raw_text: str) -> bool | None:
@@ -133,7 +98,7 @@ def router(state: AgentState) -> dict[str, bool | str | None]:
     for provider, llm in llms:
         try:
             response = llm.invoke(messages)
-            decision = _parse_route_decision(_extract_text(response.content))
+            decision = _parse_route_decision(extract_message_text(response.content))
             if decision is True:
                 return {"is_on_topic": True, "error_message": None}
             if decision is False:
